@@ -1,7 +1,7 @@
 {
-  "name": "prysmn-places-hunter",
-  "version": "1.0.0",
-  "description": "Google Places API lead hunter for Prysmn — finds tradies with no website or poor web presence",
+  "name": "prysmn-hunter",
+  "version": "4.0.0",
+  "description": "Zero-API-key lead hunter for Prysmn — finds tradies with no website or poor web presence. Powered by DuckDuckGo.",
   "type": "module",
   "scripts": {
     "hunt": "node hunt.mjs hunt",
@@ -13,5 +13,5 @@
     "node": ">=18"
   },
   "dependencies": {},
-  "keywords": ["lead-generation", "google-places", "tradies", "web-agency"]
+  "keywords": ["lead-generation", "tradies", "web-agency", "duckduckgo", "prysmn"]
 }

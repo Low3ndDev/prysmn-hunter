@@ -1,23 +1,16 @@
 #!/usr/bin/env node
 
 /**
- * Prysmn Hunter v3.0
- * Finds tradie leads using Brave Search API + direct fetch.
+ * Prysmn Hunter v4.0
+ * Finds tradie leads using Bing search + direct fetch.
  *
- * FREE. No Z-AI SDK needed. No Google Cloud needed. No billing.
- * Just a free Brave Search API key (2000 queries/month).
+ * 100% FREE. No API keys. No accounts. No billing. No Z-AI SDK.
+ * Just install and run.
  *
  * Usage:
- *   BRAVE_API_KEY=xxx node hunt.mjs hunt --trade "plumber" --location "Blacktown NSW" [--max 20]
- *   node hunt.mjs hunt --trade "plumber" --location "Blacktown NSW"
- *   node hunt.mjs research --url "https://..."
+ *   node hunt.mjs hunt --trade "plumber" --location "Blacktown NSW" [--max 20]
+ *   node hunt.mjs research --url "https://example.com"
  *   node hunt.mjs score --all
- *
- * Get your free API key:
- *   1. Go to https://brave.com/search/api/
- *   2. Sign up for free (no credit card)
- *   3. Copy your API key
- *   4. Set BRAVE_API_KEY=your_key
  */
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'fs';
@@ -75,44 +68,70 @@ function normalizeUrl(url) {
   }
 }
 
-// ─── Brave Search API ──────────────────────────────────────────────
+// ─── Bing Search (NO API KEY NEEDED) ────────────────────────────
 
-const BRAVE_BASE = 'https://api.search.brave.com/res/v1';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
 
-function getApiKey() {
-  const key = process.env.BRAVE_API_KEY;
-  if (!key) {
-    log('BRAVE_API_KEY env var required', 'err');
-    log('Get a free key at https://brave.com/search/api/', 'err');
-    log('No credit card needed. 2000 free queries/month.', 'dim');
-    log('Then: BRAVE_API_KEY=your_key node hunt.mjs hunt --trade "plumber" --location "Blacktown NSW"', 'dim');
-    process.exit(1);
-  }
-  return key;
-}
+async function bingSearch(query, count = 20) {
+  // Bing public search — no API key, no account, no billing.
+  // Parses organic results from the HTML page.
+  const searchUrl = `https://www.bing.com/search?q=${encodeURIComponent(query)}&setlang=en-CC&cc=AU&count=${count}`;
 
-async function braveSearch(query, count = 20) {
-  const key = getApiKey();
-  const res = await fetch(`${BRAVE_BASE}/web/search?q=${encodeURIComponent(query)}&count=${count}&country=au&lang=en`, {
+  const res = await fetch(searchUrl, {
     headers: {
-      'Accept': 'application/json',
-      'Accept-Encoding': 'gzip',
-      'X-Subscription-Token': key,
+      'User-Agent': UA,
+      'Accept': 'text/html,application/xhtml+xml',
+      'Accept-Language': 'en-AU,en-GB;q=0.9,en;q=0.8',
     },
+    signal: AbortSignal.timeout(20000),
   });
 
-  if (!res.ok) {
-    const err = await res.text();
-    throw new Error(`Brave API ${res.status}: ${err}`);
-  }
+  if (!res.ok) throw new Error(`Bing returned ${res.status}`);
 
-  const data = await res.json();
-  const results = (data.web?.results || []).map(r => ({
-    title: r.title || '',
-    url: r.url || '',
-    snippet: r.description || r.extra_snippets?.join(' ') || '',
-    age: r.age || '',
-  }));
+  const html = await res.text();
+  const results = [];
+
+  // Bing organic results live in <li class="b_algo"> blocks.
+  // URLs are in redirect links: href="https://www.bing.com/ck/a?...&u=a1BASE64..."
+  // The base64 URL has a 2-char prefix (like "a1") that we strip.
+
+  const blocks = html.split(/<li[^>]+class="[^"]*b_algo[^"]*"[^>]*>/);
+
+  for (let i = 1; i < blocks.length && results.length < count; i++) {
+    const block = blocks[i].split('</li>')[0];
+
+    // Decode real URL from Bing redirect
+    const redirectMatch = block.match(/href="(https:\/\/www\.bing\.com\/ck\/a[^"]+)"/);
+    if (!redirectMatch) continue;
+
+    let url = '';
+    const uMatch = redirectMatch[1].match(/[&?;]u=([a-zA-Z0-9+/=]+)/);
+    if (uMatch) {
+      try {
+        const b64 = uMatch[1].replace(/^[a-z]\d/, ''); // strip prefix like 'a1'
+        url = Buffer.from(b64, 'base64').toString('utf-8');
+      } catch { continue; }
+    }
+    if (!url.startsWith('http')) continue;
+
+    // Extract title from <h2>
+    const titleMatch = block.match(/<h2[^>]*>([\s\S]*?)<\/h2>/);
+    let title = '';
+    if (titleMatch) {
+      const aMatch = titleMatch[1].match(/>([^<]+)</);
+      title = aMatch ? aMatch[1].trim().replace(/^#\d+\s*/, '') : titleMatch[1].replace(/<[^>]*>/g, '').trim();
+    }
+    if (!title) title = normalizeUrl(url);
+
+    // Extract snippet
+    const snippetMatch = block.match(/<p[^>]*>([\s\S]*?)<\/p>/);
+    let snippet = '';
+    if (snippetMatch) {
+      snippet = snippetMatch[1].replace(/<[^>]*>/g, '').trim().slice(0, 500);
+    }
+
+    results.push({ title: title.slice(0, 100), url, snippet });
+  }
 
   return results;
 }
@@ -121,11 +140,12 @@ async function braveSearch(query, count = 20) {
 
 function buildQueries(trade, location) {
   return [
-    `"${trade}" "${location}" -site:truelocal.com.au -site:yellowpages.com.au -site:hipages.com.au`,
     `${trade} ${location} contact phone`,
+    `${trade} ${location} website`,
+    `"${trade}" "${location}"`,
     `${trade} ${location} site:facebook.com`,
     `${trade} ${location} site:gumtree.com.au`,
-    `${trade} ${location} website`,
+    `${trade} ${location} reviews`,
   ];
 }
 
@@ -136,7 +156,8 @@ const SKIP_DOMAINS = [
   'localsearch.com.au', 'oneflare.com.au', 'serviceseeking.com.au',
   'trello.com', 'pinterest.com', 'tiktok.com', 'twitter.com',
   'youtube.com', 'reddit.com', 'wikipedia.org', 'gov.au',
-  'pinterest.com', 'brave.com', 'angieslist.com', 'homeadvisor.com',
+  'brave.com', 'angieslist.com', 'homeadvisor.com',
+  'duckduckgo.com', 'duck.com',
 ];
 
 function isBusinessSite(url) {
@@ -158,7 +179,7 @@ async function checkWebsite(url) {
       method: 'HEAD',
       redirect: 'follow',
       signal: AbortSignal.timeout(10000),
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+      headers: { 'User-Agent': UA },
     });
     if (!res.ok) return { alive: false, status: res.status };
 
@@ -166,7 +187,7 @@ async function checkWebsite(url) {
       method: 'GET',
       redirect: 'follow',
       signal: AbortSignal.timeout(10000),
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+      headers: { 'User-Agent': UA },
     });
     const html = await getRes.text();
     const lower = html.toLowerCase();
@@ -219,12 +240,11 @@ function scoreLead(lead) {
 // ─── Commands ──────────────────────────────────────────────────────
 
 async function cmdHunt(trade, location, maxResults = 20) {
-  getApiKey(); // Validate early
-
   const queries = buildQueries(trade, location);
   log(`Hunting: "${trade} in ${location}" (${queries.length} search strategies)`, 'ok');
+  log('Using Bing (free, no API key needed)', 'dim');
 
-  // Step 1: Collect URLs from Brave Search
+  // Step 1: Collect URLs from Bing
   const allResults = [];
   const seenUrls = new Set();
 
@@ -233,7 +253,7 @@ async function cmdHunt(trade, location, maxResults = 20) {
     log(`[${i + 1}/${queries.length}] ${q}`, 'info');
 
     try {
-      const results = await braveSearch(q, 20);
+      const results = await bingSearch(q, 20);
       for (const r of results) {
         const domain = normalizeUrl(r.url);
         if (!seenUrls.has(domain)) {
@@ -251,7 +271,7 @@ async function cmdHunt(trade, location, maxResults = 20) {
     } catch (e) {
       log(`  → Failed: ${e.message}`, 'warn');
     }
-    await sleep(300);
+    await sleep(2000); // courtesy delay between searches
   }
 
   // Step 2: Extract phones from snippets
@@ -376,7 +396,7 @@ async function cmdResearch(url) {
         method: 'GET',
         redirect: 'follow',
         signal: AbortSignal.timeout(10000),
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+        headers: { 'User-Agent': UA },
       });
       content = await res.text();
     } catch {}
@@ -438,8 +458,9 @@ async function main() {
 
   console.log('');
   console.log('  ╔══════════════════════════════════════╗');
-  console.log('  ║   PRYSMN HUNTER v3.0                 ║');
-  console.log('  ║   Brave Search Powered Lead Finder    ║');
+  console.log('  ║   PRYSMN HUNTER v4.0                 ║');
+  console.log('  ║   Zero API Key Lead Finder            ║');
+  console.log('  ║   Powered by Bing Search               ║');
   console.log('  ╚══════════════════════════════════════╝');
   console.log('');
 
@@ -448,10 +469,11 @@ async function main() {
     console.log('  hunt --trade <trade> --location <location> [--max <num>]');
     console.log('  research --url <url>');
     console.log('  score --all\n');
-    console.log('Setup:\n');
-    console.log('  1. Get free API key: https://brave.com/search/api/');
-    console.log('  2. BRAVE_API_KEY=your_key node hunt.mjs hunt --trade "plumber" --location "Blacktown NSW"');
-    console.log('\n  Free tier: 2000 queries/month. No credit card.\n');
+    console.log('No API key needed. No account needed. No billing. Just run it.\n');
+    console.log('Examples:\n');
+    console.log('  node hunt.mjs hunt --trade "plumber" --location "Blacktown NSW"');
+    console.log('  node hunt.mjs hunt --trade "electrician" --location "Parramatta NSW" --max 30');
+    console.log('  node hunt.mjs research --url "https://someplumber.com.au"\n');
     return;
   }
 
