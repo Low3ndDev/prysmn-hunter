@@ -1,0 +1,17 @@
+{
+  "name": "prysmn-places-hunter",
+  "version": "1.0.0",
+  "description": "Google Places API lead hunter for Prysmn — finds tradies with no website or poor web presence",
+  "type": "module",
+  "scripts": {
+    "hunt": "node hunt.mjs hunt",
+    "research": "node hunt.mjs research",
+    "score": "node hunt.mjs score --all",
+    "help": "node hunt.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {},
+  "keywords": ["lead-generation", "google-places", "tradies", "web-agency"]
+}
